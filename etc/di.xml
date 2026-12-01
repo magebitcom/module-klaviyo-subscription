@@ -37,6 +37,18 @@
         <plugin name="magebit_klaviyo_event_language"
                 type="Magebit\KlaviyoSubscription\Plugin\AddLanguageToKlaviyoEvent"/>
     </type>
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="klaviyo_reclaim_general/general/private_api_key" xsi:type="string">1</item>
+                <item name="klaviyo_reclaim_webhook/klaviyo_webhooks/webhook_secret" xsi:type="string">1</item>
+            </argument>
+            <argument name="environment" xsi:type="array">
+                <item name="klaviyo_reclaim_general/general/private_api_key" xsi:type="string">1</item>
+                <item name="klaviyo_reclaim_webhook/klaviyo_webhooks/webhook_secret" xsi:type="string">1</item>
+            </argument>
+        </arguments>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">

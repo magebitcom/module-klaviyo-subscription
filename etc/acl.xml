@@ -15,6 +15,11 @@
                     <resource id="Magento_Backend::stores_settings">
                         <resource id="Magento_Config::config">
                             <resource id="Magebit_KlaviyoSubscription::config" title="Magebit Klaviyo Subscription"/>
+                            <resource id="Klaviyo_Reclaim::config">
+                                <resource id="Magebit_KlaviyoSubscription::klaviyo_api_logs"
+                                          title="Klaviyo REST API: Log and Webhook Secret"
+                                          translate="title" sortOrder="200"/>
+                            </resource>
                         </resource>
                     </resource>
                 </resource>
