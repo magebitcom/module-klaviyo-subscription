@@ -26,11 +26,24 @@ use Magento\Store\Model\StoreManagerInterface;
 class AddSubscriptionsToCustomerData
 {
     /**
+     * Customer form data key: '1' when the subscription fields hold Klaviyo's real state, '0' when the
+     * Klaviyo lookup failed. {@see CustomerSavePlugin} applies no subscription change for '0'.
+     */
+    public const STATE_KNOWN_FIELD = 'klaviyo_subscription_state_known';
+
+    /**
      * Profile lookup result, null until looked up (a failed lookup is not repeated)
      *
      * @var array|bool|null
      */
     private $userInfo = null;
+
+    /**
+     * Whether the profile lookup failed, i.e. the subscription state is unknown
+     *
+     * @var bool
+     */
+    private bool $lookupFailed = false;
 
     /**
      * @param RequestInterface $request
@@ -67,10 +80,72 @@ class AddSubscriptionsToCustomerData
             return $result;
         }
 
+        if (!$this->isSubscriptionStateKnown()) {
+            // No subscription values: "unknown" must not be posted back as "unsubscribed"
+            $result[$customerId]['customer'][self::STATE_KNOWN_FIELD] = '0';
+
+            return $result;
+        }
+
+        $result[$customerId]['customer'][self::STATE_KNOWN_FIELD] = '1';
         $result[$customerId]['customer']['newsletter_subscription'] = (string) $this->isCustomerEmailSubscribed();
         $result[$customerId]['customer']['is_sms_subscribed'] = (string) $this->isCustomerSmsSubscribed();
 
         return $result;
+    }
+
+    /**
+     * Disable the subscription toggles, with a notice, when Klaviyo could not be asked.
+     *
+     * @param DataProviderWithDefaultAddresses $subject
+     * @param array $result
+     * @return array
+     */
+    public function afterGetMeta(DataProviderWithDefaultAddresses $subject, array $result): array
+    {
+        if (!$this->request->getParam('id') || $this->isSubscriptionStateKnown()) {
+            return $result;
+        }
+
+        $config = [
+            'disabled' => true,
+            'notice' => __(
+                'Klaviyo could not be reached, so the current subscription status is unknown.'
+                . ' Saving the customer will not change it. Reload the page to try again.'
+            ),
+        ];
+
+        // newsletter_subscription is declared in customer_form.xml; is_sms_subscribed is only
+        // present when the attribute is shown in the admin customer form
+        foreach (['newsletter_subscription', 'is_sms_subscribed'] as $field) {
+            if ($field === 'newsletter_subscription' || isset($result['customer']['children'][$field])) {
+                $result['customer']['children'][$field]['arguments']['data']['config'] = array_merge(
+                    $result['customer']['children'][$field]['arguments']['data']['config'] ?? [],
+                    $config
+                );
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether Klaviyo answered the profile lookup for the customer being edited.
+     *
+     * A customer without a Klaviyo profile is a known state ("not subscribed").
+     *
+     * @return bool
+     */
+    public function isSubscriptionStateKnown(): bool
+    {
+        $email = $this->getCustomerEmail();
+        if (!$email) {
+            return true;
+        }
+
+        $this->searchProfileByEmail($email);
+
+        return !$this->lookupFailed;
     }
 
     /**
@@ -202,9 +277,10 @@ class AddSubscriptionsToCustomerData
         try {
             $this->userInfo = $api->searchProfileByEmail($email);
         } catch (Exception $e) {
-            // A Klaviyo failure must not break the page; treated as "no profile"
+            // A Klaviyo failure must not break the page, and is not a "no profile" answer
             $this->klaviyoLogger->log(sprintf('Unable to fetch Klaviyo profile: %s', $e->getMessage()));
             $this->userInfo = false;
+            $this->lookupFailed = true;
         }
 
         return $this->userInfo;

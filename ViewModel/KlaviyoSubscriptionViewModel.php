@@ -43,6 +43,13 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
     private $userInfo = null;
 
     /**
+     * Whether the profile lookup failed, i.e. Klaviyo's subscription state is unknown
+     *
+     * @var bool
+     */
+    private bool $lookupFailed = false;
+
+    /**
      * @param Session $customerSession
      * @param CustomerRepository $customerRepository
      * @param ScopeSetting $scopeSetting
@@ -146,6 +153,11 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
 
         $user = $this->searchProfileByEmail($email);
 
+        if ($this->lookupFailed) {
+            // Unknown is not "unsubscribed": show the last stored state and do not overwrite it
+            return (bool) $this->getCustomerData()?->getExtensionAttributes()?->getIsSmsSubscribed();
+        }
+
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
                 sprintf('Unable to fetch consent, missing on profile %s', $this->klaviyoHelper->getProfileId($user))
@@ -178,6 +190,15 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
         }
 
         $user = $this->searchProfileByEmail($email);
+
+        if ($this->lookupFailed) {
+            // Unknown is not "unsubscribed": show Magento's own state, so the newsletter form posts it
+            // back unchanged, and do not sync anything
+            return $this->subscriberFactory->create()->loadBySubscriberEmail(
+                $email,
+                (int) $this->storeManager->getWebsite()->getId()
+            )->isSubscribed();
+        }
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['email']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
@@ -215,6 +236,25 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
     }
 
     /**
+     * Whether Klaviyo answered the profile lookup for the current customer.
+     *
+     * A customer without a Klaviyo profile is a known state ("not subscribed").
+     *
+     * @return bool
+     */
+    public function isSubscriptionStateKnown(): bool
+    {
+        $email = $this->getCustomerEmail();
+        if (!$email) {
+            return true;
+        }
+
+        $this->searchProfileByEmail($email);
+
+        return !$this->lookupFailed;
+    }
+
+    /**
      * Search profile by email
      *
      * @param string $email
@@ -235,9 +275,10 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
         try {
             $this->userInfo = $api->searchProfileByEmail($email);
         } catch (Exception $e) {
-            // A Klaviyo failure must not break the page; treated as "no profile"
+            // A Klaviyo failure must not break the page, and is not a "no profile" answer
             $this->klaviyoLogger->log(sprintf('Unable to fetch Klaviyo profile: %s', $e->getMessage()));
             $this->userInfo = false;
+            $this->lookupFailed = true;
         }
 
         return $this->userInfo;

@@ -100,7 +100,12 @@ class SubscribeFromCustomerDashboard
 
         $email = $customer->getEmail();
 
-        $isSmsSubscribedState = $this->helper->isCustomerSubscribed($email);
+        $isSmsSubscribedState = $this->helper->getSmsSubscriptionState($email);
+
+        // Klaviyo unreachable: the current state is unknown, so leave the subscription as it is
+        if ($isSmsSubscribedState === null) {
+            return;
+        }
 
         // Only proceed if the subscription state has changed
         if ($isSmsSubscribedState !== $isSmsSubscribedParam) {

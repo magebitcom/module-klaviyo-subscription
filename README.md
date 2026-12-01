@@ -124,6 +124,10 @@ to merge the Klaviyo cart into it instead of silently losing either one.
   subscribe/unsubscribe and profile-lookup-by-email calls. Calls made through them (including the
   official extension's own helper calls) use a 3 s connect / 5 s total timeout and retry at most once,
   only on a connection failure or 5xx; Klaviyo errors are logged (profile id only) and swallowed.
+* When a Klaviyo profile lookup fails, the subscription state is treated as unknown, not as
+  "unsubscribed": the admin customer form disables the newsletter / SMS toggles with a notice and its
+  save changes no subscription, the account newsletter page shows Magento's stored newsletter state and
+  hides the SMS toggle, and the SMS subscribe / unsubscribe on save is skipped.
 * The official extension's REST routes for the Klaviyo log (`/V1/klaviyo/reclaim/log`,
   `/log/clean`), the webhook secret (`/V1/klaviyo/reclaim/webhook-secret`) and `/V1/klaviyo/reclaim/`
   additionally require the `Magebit_KlaviyoSubscription::klaviyo_api_logs` ACL resource

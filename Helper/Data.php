@@ -121,9 +121,27 @@ class Data extends Origin
     /**
      * Check if the customer is subscribed to SMS.
      *
+     * An unknown state (failed Klaviyo lookup) is reported as "not subscribed"; callers that act on
+     * the answer, e.g. to unsubscribe, should use {@see getSmsSubscriptionState()} instead.
+     *
+     * @param string $email
      * @return bool
      */
     public function isCustomerSubscribed($email): bool
+    {
+        return $this->getSmsSubscriptionState((string) $email) === true;
+    }
+
+    /**
+     * SMS marketing consent of the profile: true / false, or null when Klaviyo could not be asked.
+     *
+     * A missing profile or missing consent is a known "not subscribed"; only a failed lookup
+     * (timeout, rate limit, 5xx) is unknown.
+     *
+     * @param string $email
+     * @return bool|null
+     */
+    public function getSmsSubscriptionState(string $email): ?bool
     {
         $api = $this->buildKlaviyoV3Api();
 
@@ -134,7 +152,7 @@ class Data extends Origin
                 sprintf('Unable to fetch SMS consent, profile lookup failed: %s', $e->getMessage())
             );
 
-            return false;
+            return null;
         }
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'])) {

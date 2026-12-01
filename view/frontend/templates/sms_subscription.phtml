@@ -25,6 +25,20 @@ if (!$subscribeToSmSViewModel->isKlaviyoEnabled() || !$subscribeToSmSViewModel->
     return;
 }
 
+if ($subscribeToSmSViewModel->getCustomerData() && !$subscribeToSmSViewModel->isSubscriptionStateKnown()) {
+    // Logged-in customer (account newsletter page) and Klaviyo could not be reached: no toggle and no
+    // is_sms_subscribed field, so a save of this form cannot turn an unknown state into an unsubscribe.
+    // The registration page (guest) keeps its opt-in checkbox.
+    ?>
+    <p class="sms-subscription-section my-7">
+        <?= $escaper->escapeHtml(
+            __('Your SMS subscription status is temporarily unavailable. Please try again later.')
+        ) ?>
+    </p>
+    <?php
+    return;
+}
+
 /** @var SvgIcons $icons */
 $icons = $viewModels->require(SvgIcons::class);
 
