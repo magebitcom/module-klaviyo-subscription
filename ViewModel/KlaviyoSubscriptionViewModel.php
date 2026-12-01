@@ -22,7 +22,6 @@ use Magento\Customer\Api\CustomerRepositoryInterface as CustomerRepository;
 use Magento\Customer\Api\Data\CustomerInterface;
 use Magento\Customer\Block\Newsletter;
 use Magento\Customer\Model\Session;
-use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\View\Element\Block\ArgumentInterface;
 use Magento\Newsletter\Model\Subscriber;
 use Magento\Newsletter\Model\SubscriptionManager;
@@ -37,9 +36,11 @@ use Magebit\KlaviyoSubscription\Model\Config as MagebitConfig;
 class KlaviyoSubscriptionViewModel implements ArgumentInterface
 {
     /**
-     * @var array|bool
+     * Profile lookup result, null until looked up (a failed lookup is not repeated)
+     *
+     * @var array|bool|null
      */
-    private $userInfo = false;
+    private $userInfo = null;
 
     /**
      * @param Session $customerSession
@@ -49,7 +50,6 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
      * @param AddressRepositoryInterface $addressRepository
      * @param ScopeSetting $klaviyoScopeSetting
      * @param Logger $klaviyoLogger
-     * @param Json $json
      * @param CheckoutSession $checkoutSession
      * @param SubscriptionManager $subscriptionManager
      * @param StoreManagerInterface $storeManager
@@ -67,7 +67,6 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
         private readonly AddressRepositoryInterface $addressRepository,
         private readonly ScopeSetting $klaviyoScopeSetting,
         private readonly Logger $klaviyoLogger,
-        private readonly Json $json,
         private readonly CheckoutSession $checkoutSession,
         private readonly SubscriptionManager $subscriptionManager,
         private readonly StoreManagerInterface $storeManager,
@@ -149,7 +148,7 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
-                sprintf('Unable to fetch, email number is missing: %s', $this->json->serialize($user))
+                sprintf('Unable to fetch consent, missing on profile %s', $this->klaviyoHelper->getProfileId($user))
             );
 
             $this->klaviyoHelper->saveSmsSubscriptionAttribute($email, false);
@@ -182,7 +181,7 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['email']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
-                sprintf('Unable to fetch, email number is missing: %s', $this->json->serialize($user))
+                sprintf('Unable to fetch consent, missing on profile %s', $this->klaviyoHelper->getProfileId($user))
             );
 
             return false;
@@ -223,7 +222,7 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
      */
     private function searchProfileByEmail(string $email): array|bool
     {
-        if ($this->userInfo) {
+        if ($this->userInfo !== null) {
             return $this->userInfo;
         }
 
@@ -233,7 +232,13 @@ class KlaviyoSubscriptionViewModel implements ArgumentInterface
             $this->klaviyoScopeSetting
         );
 
-        $this->userInfo = $api->searchProfileByEmail($email);
+        try {
+            $this->userInfo = $api->searchProfileByEmail($email);
+        } catch (Exception $e) {
+            // A Klaviyo failure must not break the page; treated as "no profile"
+            $this->klaviyoLogger->log(sprintf('Unable to fetch Klaviyo profile: %s', $e->getMessage()));
+            $this->userInfo = false;
+        }
 
         return $this->userInfo;
     }

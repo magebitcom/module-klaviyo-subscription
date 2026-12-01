@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Magebit\KlaviyoSubscription\Plugin;
 
+use Exception;
 use Klaviyo\Reclaim\Helper\Logger;
 use Klaviyo\Reclaim\Helper\ScopeSetting;
 use Magebit\KlaviyoSubscription\Helper\Data as KlaviyoHelper;
@@ -17,7 +18,6 @@ use Magento\Customer\Api\CustomerRepositoryInterface as CustomerRepository;
 use Magento\Customer\Model\Customer\DataProviderWithDefaultAddresses;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Exception\NoSuchEntityException;
-use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Newsletter\Model\Subscriber;
 use Magento\Newsletter\Model\SubscriberFactory;
 use Magento\Newsletter\Model\SubscriptionManager;
@@ -26,15 +26,16 @@ use Magento\Store\Model\StoreManagerInterface;
 class AddSubscriptionsToCustomerData
 {
     /**
-     * @var array|bool
+     * Profile lookup result, null until looked up (a failed lookup is not repeated)
+     *
+     * @var array|bool|null
      */
-    private $userInfo = false;
+    private $userInfo = null;
 
     /**
      * @param RequestInterface $request
      * @param CustomerRepository $customerRepository
      * @param Logger $klaviyoLogger
-     * @param Json $json
      * @param SubscriptionManager $subscriptionManager
      * @param StoreManagerInterface $storeManager
      * @param SubscriberFactory $subscriberFactory
@@ -45,7 +46,6 @@ class AddSubscriptionsToCustomerData
         private readonly RequestInterface $request,
         private readonly CustomerRepository $customerRepository,
         private readonly Logger $klaviyoLogger,
-        private readonly Json $json,
         private readonly SubscriptionManager $subscriptionManager,
         private readonly StoreManagerInterface $storeManager,
         private readonly SubscriberFactory $subscriberFactory,
@@ -93,7 +93,7 @@ class AddSubscriptionsToCustomerData
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
-                sprintf('Unable to fetch, email number is missing: %s', $this->json->serialize($user))
+                sprintf('Unable to fetch consent, missing on profile %s', $this->klaviyoHelper->getProfileId($user))
             );
 
             $this->klaviyoHelper->saveSmsSubscriptionAttribute($email, false);
@@ -126,7 +126,7 @@ class AddSubscriptionsToCustomerData
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['email']['marketing']['consent'])) {
             $this->klaviyoLogger->log(
-                sprintf('Unable to fetch, email number is missing: %s', $this->json->serialize($user))
+                sprintf('Unable to fetch consent, missing on profile %s', $this->klaviyoHelper->getProfileId($user))
             );
 
             return false;
@@ -189,7 +189,7 @@ class AddSubscriptionsToCustomerData
      */
     private function searchProfileByEmail(string $email): array|bool
     {
-        if ($this->userInfo) {
+        if ($this->userInfo !== null) {
             return $this->userInfo;
         }
 
@@ -199,7 +199,13 @@ class AddSubscriptionsToCustomerData
             $this->klaviyoScopeSetting
         );
 
-        $this->userInfo = $api->searchProfileByEmail($email);
+        try {
+            $this->userInfo = $api->searchProfileByEmail($email);
+        } catch (Exception $e) {
+            // A Klaviyo failure must not break the page; treated as "no profile"
+            $this->klaviyoLogger->log(sprintf('Unable to fetch Klaviyo profile: %s', $e->getMessage()));
+            $this->userInfo = false;
+        }
 
         return $this->userInfo;
     }

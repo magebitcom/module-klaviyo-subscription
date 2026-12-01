@@ -17,7 +17,6 @@ use Magebit\KlaviyoSubscription\KlaviyoV3Sdk\KlaviyoV3Api;
 use Magento\Customer\Api\CustomerRepositoryInterface as CustomerRepository;
 use Magento\Framework\App\Helper\Context;
 use Magento\Framework\Exception\NoSuchEntityException;
-use Magento\Framework\Serialize\Serializer\Json;
 
 class Data extends Origin
 {
@@ -25,14 +24,12 @@ class Data extends Origin
      * @param Context $context
      * @param Logger $klaviyoLogger
      * @param ScopeSetting $klaviyoScopeSetting
-     * @param Json $json
      * @param CustomerRepository $customerRepository
      */
     public function __construct(
         Context $context,
         Logger $klaviyoLogger,
         ScopeSetting $klaviyoScopeSetting,
-        private readonly Json $json,
         private readonly CustomerRepository $customerRepository
     ) {
         parent::__construct(
@@ -48,15 +45,18 @@ class Data extends Origin
      */
     public function unsubscribeSmSFromKlaviyoList(string $email): bool|array|string|null
     {
-        $api = new KlaviyoV3Api(
-            $this->_klaviyoScopeSetting->getPublicApiKey(),
-            $this->_klaviyoScopeSetting->getPrivateApiKey(),
-            $this->_klaviyoScopeSetting
-        );
-        $user = $api->searchProfileByEmail($email);
+        $api = $this->buildKlaviyoV3Api();
+        try {
+            $user = $api->searchProfileByEmail($email);
+        } catch (Exception $e) {
+            $this->_klaviyoLogger->log(sprintf('Unable to unsubscribe, profile lookup failed: %s', $e->getMessage()));
+
+            return false;
+        }
+
         if (!isset($user['response']['data'][0]['attributes']['phone_number'])) {
             $this->_klaviyoLogger->log(
-                sprintf('Unable to unsubscribe, phone number is missing:  %s ', $this->json->serialize($user))
+                sprintf('Unable to unsubscribe, phone number is missing on profile %s', $this->getProfileId($user))
             );
 
             return false;
@@ -65,7 +65,9 @@ class Data extends Origin
         try {
             $response = $api->unsubscribeSmSFromKlaviyoList($email, $phoneNumber);
         } catch (Exception $e) {
-            $this->_klaviyoLogger->log(sprintf('Unable to unsubscribe %s: %s', $email, $e));
+            $this->_klaviyoLogger->log(
+                sprintf('Unable to unsubscribe profile %s: %s', $this->getProfileId($user), $e->getMessage())
+            );
             $response = false;
         }
 
@@ -79,18 +81,14 @@ class Data extends Origin
      */
     public function subscribeSmSToKlaviyoList(string $email, string $telephone): bool|array|string|null
     {
-        $api = new KlaviyoV3Api(
-            $this->_klaviyoScopeSetting->getPublicApiKey(),
-            $this->_klaviyoScopeSetting->getPrivateApiKey(),
-            $this->_klaviyoScopeSetting
-        );
+        $api = $this->buildKlaviyoV3Api();
 
         $listId = $this->_klaviyoScopeSetting->getConsentAtCheckoutSMSListId();
 
         try {
             $response = $api->subscribeSmSToKlaviyoList($email, $telephone, $listId);
         } catch (Exception $e) {
-            $this->_klaviyoLogger->log(sprintf('Unable to subscribe %s to list %s: %s', $email, $listId, $e));
+            $this->_klaviyoLogger->log(sprintf('Unable to subscribe to SMS list %s: %s', $listId, $e->getMessage()));
             $response = false;
         }
 
@@ -127,17 +125,21 @@ class Data extends Origin
      */
     public function isCustomerSubscribed($email): bool
     {
-        $api = new KlaviyoV3Api(
-            $this->_klaviyoScopeSetting->getPublicApiKey(),
-            $this->_klaviyoScopeSetting->getPrivateApiKey(),
-            $this->_klaviyoScopeSetting
-        );
+        $api = $this->buildKlaviyoV3Api();
 
-        $user = $api->searchProfileByEmail($email);
+        try {
+            $user = $api->searchProfileByEmail($email);
+        } catch (Exception $e) {
+            $this->_klaviyoLogger->log(
+                sprintf('Unable to fetch SMS consent, profile lookup failed: %s', $e->getMessage())
+            );
+
+            return false;
+        }
 
         if (!isset($user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'])) {
             $this->_klaviyoLogger->log(
-                sprintf('Unable to fetch, sms consent is missing: %s', $this->json->serialize($user))
+                sprintf('Unable to fetch, sms consent is missing on profile %s', $this->getProfileId($user))
             );
 
             return false;
@@ -146,5 +148,36 @@ class Data extends Origin
         $consent = $user['response']['data'][0]['attributes']['subscriptions']['sms']['marketing']['consent'];
 
         return $consent === KlaviyoV3Api::SUBSCRIBE;
+    }
+
+    /**
+     * Klaviyo profile id of a {@see KlaviyoV3Api::searchProfileByEmail()} result, for logging.
+     *
+     * Only the id is logged: the profile itself holds name, phone and custom properties.
+     *
+     * @param array|bool $user
+     * @return string
+     */
+    public function getProfileId(array|bool $user): string
+    {
+        return is_array($user) && isset($user['profile_id']) ? (string) $user['profile_id'] : 'none';
+    }
+
+    /**
+     * Use this module's client, with short timeouts and bounded retries, for every helper call.
+     *
+     * Upstream calls made through this helper (newsletter subscribe/unsubscribe, event tracking)
+     * run inside storefront requests too.
+     *
+     * @param int|string|null $storeId
+     * @return KlaviyoV3Api
+     */
+    protected function buildKlaviyoV3Api($storeId = null): KlaviyoV3Api
+    {
+        return new KlaviyoV3Api(
+            $this->_klaviyoScopeSetting->getPublicApiKey($storeId),
+            $this->_klaviyoScopeSetting->getPrivateApiKey($storeId),
+            $this->_klaviyoScopeSetting
+        );
     }
 }
