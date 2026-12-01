@@ -44,9 +44,11 @@ Opt-in points:
   telephone is valid for the configured regions; it re-evaluates on every address save. Choices are
   stored on the quote and applied when the order is placed.
 * **Account registration** — an SMS checkbox and an international phone input are added to the
-  registration form; consent is submitted to Klaviyo after the account is created.
+  registration form; consent is submitted to Klaviyo on `customer_register_success`, i.e. only
+  when an account was actually created, using the new customer's email.
 * **Customer dashboard** — the *Newsletter Subscriptions* page gains an SMS toggle that subscribes
   or unsubscribes the profile in Klaviyo, with the current state read back from the Klaviyo profile.
+  The toggle is applied only for a POST with a valid form key.
 * **Admin customer form** — the native newsletter tab is replaced by a *Newsletter Subscription*
   toggle in the customer fieldset, and SMS subscription state is exposed and saved from the same form.
 
@@ -108,10 +110,27 @@ Klaviyo abandoned-cart links point at a specific quote. The module overrides the
 confirmation modal on the cart page, so a logged-in customer who already has a cart is asked whether
 to merge the Klaviyo cart into it instead of silently losing either one.
 
+* A customer link (`kx_identifier_<base64(customer id)>`) only works for that customer while logged
+  in. A logged-out visitor is sent to the login page and brought back to the link afterwards; anyone
+  logged in as another customer just lands on their own cart. Customer ids are sequential, so the
+  link is not treated as a secret.
+* A guest link (masked quote id) works for whoever holds it, as before.
+* The link value is not passed on in the cart page URL; the merge / replace choice is a POST with
+  a form key (`magebitReclaim/checkout/mergeCarts`).
+
 ### Extensions of the official extension
 
 * `Helper\Data` and `KlaviyoV3Sdk\KlaviyoV3Api` are overridden via DI preferences to add SMS
-  subscribe/unsubscribe and profile-lookup-by-email calls.
+  subscribe/unsubscribe and profile-lookup-by-email calls. Calls made through them (including the
+  official extension's own helper calls) use a 3 s connect / 5 s total timeout and retry at most once,
+  only on a connection failure or 5xx; Klaviyo errors are logged (profile id only) and swallowed.
+* The official extension's REST routes for the Klaviyo log (`/V1/klaviyo/reclaim/log`,
+  `/log/clean`), the webhook secret (`/V1/klaviyo/reclaim/webhook-secret`) and `/V1/klaviyo/reclaim/`
+  additionally require the `Magebit_KlaviyoSubscription::klaviyo_api_logs` ACL resource
+  (*Stores → Configuration → Klaviyo → Klaviyo REST API: Log and Webhook Secret*). Integrations with
+  access to all resources, such as the one the Klaviyo OAuth setup creates, keep working.
+* The Klaviyo private API key and webhook secret are declared sensitive / environment-specific config,
+  so `app:config:dump` does not write them to `config.php`.
 * `Model\Api\ProfileClient` implements the two profile endpoints the bundled SDK does not expose
   (`/api/profile-import` and `/api/profile-bulk-import-jobs`), reusing the installed extension's API
   revision constant.
