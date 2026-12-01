@@ -3,7 +3,7 @@
 # Magebit_KlaviyoSubscription
 
 A Magento 2 companion module for the official [Klaviyo extension](https://github.com/klaviyo/magento2-extension)
-(`klaviyo/magento2-extension` 4.4.x). It adds SMS marketing consent capture across the storefront,
+(`klaviyo/magento2-extension` 4.4.4 or a later 4.4.x). It adds SMS marketing consent capture across the storefront,
 sends the store view language to Klaviyo profiles and events, consent-gates the Klaviyo onsite
 script, and fixes a few gaps in the official extension's checkout and cart handling.
 
@@ -14,7 +14,7 @@ Built for Hyvä themes with Magewire-based checkout, with graceful fallbacks whe
 | Requirement | Version |
 |---|---|
 | PHP | >= 8.1 |
-| `klaviyo/magento2-extension` | 4.4.* |
+| `klaviyo/magento2-extension` | ~4.4.4 (>= 4.4.4, < 4.5) |
 | Hyvä theme (suggested) | `hyva-themes/magento2-theme-module` |
 
 ## Installation
@@ -124,6 +124,9 @@ to merge the Klaviyo cart into it instead of silently losing either one.
   subscribe/unsubscribe and profile-lookup-by-email calls. Calls made through them (including the
   official extension's own helper calls) use a 3 s connect / 5 s total timeout and retry at most once,
   only on a connection failure or 5xx; Klaviyo errors are logged (profile id only) and swallowed.
+  The official helper calls pick up this client through `Helper\Data::buildKlaviyoV3Api()`, which the
+  official extension has only since 4.4.4 (4.4.0–4.4.3 create the client with `new`), hence the
+  `~4.4.4` requirement.
 * When a Klaviyo profile lookup fails, the subscription state is treated as unknown, not as
   "unsubscribed": the admin customer form disables the newsletter / SMS toggles with a notice and its
   save changes no subscription, the account newsletter page shows Magento's stored newsletter state and
