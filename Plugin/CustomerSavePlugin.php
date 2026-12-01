@@ -65,6 +65,14 @@ class CustomerSavePlugin
 
         $customerData = $requestParams['customer'];
 
+        // The form was loaded while Klaviyo could not be reached: its subscription values are not the
+        // customer's real state, so saving unrelated details must not subscribe or unsubscribe anyone
+        if (is_array($customerData) && isset($customerData[AddSubscriptionsToCustomerData::STATE_KNOWN_FIELD])
+            && (string) $customerData[AddSubscriptionsToCustomerData::STATE_KNOWN_FIELD] !== '1'
+        ) {
+            return $result;
+        }
+
         // Use $result instead of $customer to ensure we have the saved customer with ID
         $isSmsSubscribed = (bool) ($customerData['is_sms_subscribed'] ?? false);
         $this->manageSmsSubscription($result, $isSmsSubscribed);
@@ -85,7 +93,12 @@ class CustomerSavePlugin
     private function manageSmsSubscription(CustomerInterface $customer, bool $isSmsSubscribed): void
     {
         $email = $customer->getEmail();
-        $isSmsSubscribedState = $this->helper->isCustomerSubscribed($email);
+        $isSmsSubscribedState = $this->helper->getSmsSubscriptionState($email);
+
+        // Klaviyo unreachable now: the current state is unknown, so neither direction is safe
+        if ($isSmsSubscribedState === null) {
+            return;
+        }
 
         if ($isSmsSubscribedState !== $isSmsSubscribed) {
             if (!$isSmsSubscribedState && $isSmsSubscribed) {

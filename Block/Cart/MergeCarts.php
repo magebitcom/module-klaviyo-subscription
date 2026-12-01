@@ -9,14 +9,10 @@ declare(strict_types=1);
 
 namespace Magebit\KlaviyoSubscription\Block\Cart;
 
-use Magento\Framework\Exception\NoSuchEntityException;
+use Magebit\KlaviyoSubscription\Model\ReclaimQuoteResolver;
+use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\View\Element\Template;
 use Magento\Framework\View\Element\Template\Context;
-use Magento\Quote\Model\Quote;
-use Magento\Quote\Api\CartRepositoryInterface;
-use Magento\Quote\Api\Data\CartInterface;
-use Magento\Quote\Api\GuestCartRepositoryInterface;
-use Magento\Quote\Model\QuoteRepository;
 
 /**
  * Exposes quote merge eligibility for the cart merge modal.
@@ -24,111 +20,62 @@ use Magento\Quote\Model\QuoteRepository;
 class MergeCarts extends Template
 {
     /**
+     * @var string|null|false false until the pending link has been read from the session
+     */
+    private string|null|false $mergeQuoteId = false;
+
+    /**
      * @param Context $context
-     * @param QuoteRepository $quoteRepository
-     * @param GuestCartRepositoryInterface $guestCartRepository
+     * @param CheckoutSession $checkoutSession
+     * @param ReclaimQuoteResolver $reclaimQuoteResolver
      * @param array $data
      */
     public function __construct(
         Context $context,
-        private readonly QuoteRepository $quoteRepository,
-        private readonly GuestCartRepositoryInterface $guestCartRepository,
+        private readonly CheckoutSession $checkoutSession,
+        private readonly ReclaimQuoteResolver $reclaimQuoteResolver,
         array $data = []
     ) {
         parent::__construct($context, $data);
     }
 
     /**
-     * Whether the requested quote (from query param) is eligible for merging.
+     * Whether the Klaviyo link the visitor just opened can be merged into their cart.
      *
      * @return bool
      */
     public function isMergeAllowedForRequest(): bool
     {
-        $requestedQuoteId = $this->getRequestedQuoteId();
-        if ($requestedQuoteId === null) {
-            return false;
-        }
-
-        $quote = $this->_loadQuoteByIdentifier($requestedQuoteId);
-
-        return $this->_isMergeAllowed($quote);
+        return $this->getRequestedQuoteId() !== null;
     }
 
     /**
-     * Raw quoteId parameter value from request (if present).
+     * Klaviyo link value the popup posts back, or null when there is nothing to ask about.
+     *
+     * The value is put in the session by the reclaim controller and read once. A customer link
+     * is only returned to the logged-in customer it names.
      *
      * @return string|null
      */
     public function getRequestedQuoteId(): ?string
     {
-        $quoteId = $this->getRequest()->getParam('quoteId');
+        if ($this->mergeQuoteId === false) {
+            $quoteId = $this->checkoutSession->getData(ReclaimQuoteResolver::SESSION_PENDING_QUOTE_ID, true);
+            $this->mergeQuoteId = is_string($quoteId) && $this->reclaimQuoteResolver->resolve($quoteId) !== null
+                ? $quoteId
+                : null;
+        }
 
-        return is_string($quoteId) && $quoteId !== '' ? $quoteId : null;
+        return $this->mergeQuoteId;
     }
 
     /**
-     * Resolve quote by identifier (masked ID or kx_identifier_<base64(customer_id)> token).
+     * URL the merge / replace choice is posted to.
      *
-     * @param string $quoteId
-     * @return CartInterface|null
+     * @return string
      */
-    private function _loadQuoteByIdentifier(string $quoteId): ?CartInterface
+    public function getMergeUrl(): string
     {
-        if (str_contains($quoteId, 'kx_identifier_')) {
-            // phpcs:disable Magento2.Functions.DiscouragedFunction
-            $customerId = base64_decode(str_replace('kx_identifier_', '', $quoteId));
-            if ($customerId === false || $customerId === '') {
-                return null;
-            }
-
-            try {
-                return $this->quoteRepository->getActiveForCustomer((int) $customerId);
-            } catch (NoSuchEntityException) {
-                return null;
-            }
-        }
-
-        try {
-            // Guest cart repository resolves masked IDs to quotes
-            $quote = $this->guestCartRepository->get($quoteId);
-            if ($quote instanceof Quote) {
-                return $quote;
-            }
-
-            $quoteIdValue = $quote->getId();
-            if (!$quoteIdValue) {
-                return null;
-            }
-
-            $resolvedQuote = $this->quoteRepository->get((int) $quoteIdValue);
-
-            return $resolvedQuote instanceof Quote ? $resolvedQuote : null;
-        } catch (NoSuchEntityException) {
-            return null;
-        }
-    }
-
-    /**
-     * Prevent merging quotes that are inactive or already used for an order.
-     *
-     * @param CartInterface|null $quote
-     * @return bool
-     */
-    private function _isMergeAllowed(?CartInterface $quote): bool
-    {
-        if ($quote === null) {
-            return false;
-        }
-
-        if (!$quote->getIsActive()) {
-            return false;
-        }
-
-        if ($quote->getReservedOrderId()) {
-            return false;
-        }
-
-        return true;
+        return $this->getUrl('magebitReclaim/checkout/mergeCarts');
     }
 }

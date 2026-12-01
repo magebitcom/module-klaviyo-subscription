@@ -9,41 +9,39 @@ declare(strict_types=1);
 
 namespace Magebit\KlaviyoSubscription\Controller\Checkout;
 
+use Magebit\KlaviyoSubscription\Model\ReclaimQuoteResolver;
+use Magento\Checkout\Model\Cart;
 use Magento\Customer\Model\Session;
-use Magento\Framework\App\Action\HttpGetActionInterface;
+use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Controller\Result\Redirect;
 use Magento\Framework\Controller\Result\RedirectFactory;
-use Magento\Framework\Exception\NoSuchEntityException;
-use Magento\Checkout\Model\Cart;
-use Magento\Quote\Api\Data\CartInterface;
+use Magento\Framework\Data\Form\FormKey\Validator as FormKeyValidator;
 use Magento\Quote\Model\Quote;
-use Magento\Quote\Model\QuoteIdMaskFactory;
 use Magento\Quote\Model\QuoteRepository;
-use Magento\Framework\App\RequestInterface;
-use Magento\Quote\Api\GuestCartRepositoryInterface;
 
 /**
  * Merge carts from Klaviyo controller
  */
-class MergeCarts implements HttpGetActionInterface
+class MergeCarts implements HttpPostActionInterface
 {
     /**
      * @param Session $customerSession
      * @param RedirectFactory $resultRedirectFactory
      * @param Cart $cart
      * @param QuoteRepository $quoteRepository
-     * @param QuoteIdMaskFactory $quoteIdMaskFactory
-     * @param GuestCartRepositoryInterface $guestCartRepository
      * @param RequestInterface $request
+     * @param FormKeyValidator $formKeyValidator
+     * @param ReclaimQuoteResolver $reclaimQuoteResolver
      */
     public function __construct(
         private readonly Session $customerSession,
         private readonly RedirectFactory $resultRedirectFactory,
         private readonly Cart $cart,
         private readonly QuoteRepository $quoteRepository,
-        private readonly QuoteIdMaskFactory $quoteIdMaskFactory,
-        private readonly GuestCartRepositoryInterface $guestCartRepository,
-        private readonly RequestInterface $request
+        private readonly RequestInterface $request,
+        private readonly FormKeyValidator $formKeyValidator,
+        private readonly ReclaimQuoteResolver $reclaimQuoteResolver
     ) {
     }
 
@@ -56,6 +54,11 @@ class MergeCarts implements HttpGetActionInterface
     {
         $redirect = $this->resultRedirectFactory->create();
         $redirect->setPath('checkout/cart');
+
+        if (!$this->formKeyValidator->validate($this->request)) {
+            return $redirect;
+        }
+
         if ($this->request->getParam('replace')) {
             $this->_replaceCart();
 
@@ -68,18 +71,12 @@ class MergeCarts implements HttpGetActionInterface
     }
 
     /**
-     * Replace current cart with cart from Klaviyo
-     *
-     * @return void
-     */
-    /**
      * Replace current cart with cart from Klaviyo.
      *
      * @return void
      */
     private function _replaceCart(): void
     {
-        /** @var Quote $sourceQuote */
         $sourceQuote = $this->_getQuote();
 
         if (!$sourceQuote) {
@@ -95,18 +92,12 @@ class MergeCarts implements HttpGetActionInterface
     }
 
     /**
-     * Merge cart from Klaviyo with current cart
-     *
-     * @return void
-     */
-    /**
      * Merge cart from Klaviyo with current cart.
      *
      * @return void
      */
     private function _mergeCart(): void
     {
-        /** @var Quote $sourceQuote */
         $sourceQuote = $this->_getQuote();
 
         if (!$sourceQuote) {
@@ -125,65 +116,16 @@ class MergeCarts implements HttpGetActionInterface
     }
 
     /**
-     * Get cart from Klaviyo params
-     *
-     * @return CartInterface|null
-     */
-    /**
      * Get cart from Klaviyo params.
      *
-     * @return CartInterface|null
-     */
-    private function _getQuote(): ?CartInterface
-    {
-        $params = $this->request->getParams();
-        $quoteId = isset($params['quoteId']) ? $params['quoteId'] : "";
-
-        unset($params['quoteId']);
-
-        if (strpos($quoteId, "kx_identifier_") !== false) {
-            // phpcs:disable Magento2.Functions.DiscouragedFunction.Discouraged
-            $customerId = base64_decode(str_replace("kx_identifier_", "", $quoteId));
-            try {
-                $quote = $this->quoteRepository->getActiveForCustomer($customerId);
-            } catch (NoSuchEntityException $ex) {
-                $quote = null;
-            }
-
-            return $this->_isMergeAllowed($quote) ? $quote : null;
-        }
-
-        try {
-            $quote = $this->guestCartRepository->get($quoteId);
-        } catch (NoSuchEntityException $ex) {
-            $quote = null;
-        }
-
-        return $this->_isMergeAllowed($quote) ? $quote : null;
-    }
-
-    /**
-     * Determine whether the quote can be merged into the current cart.
+     * A `kx_identifier_` value resolves only for the logged-in customer it names.
      *
-     * Prevent merging quotes that are inactive or already used for an order.
-     *
-     * @param Quote|null $quote
-     * @return bool
+     * @return Quote|null
      */
-    private function _isMergeAllowed(?Quote $quote): bool
+    private function _getQuote(): ?Quote
     {
-        if ($quote === null) {
-            return false;
-        }
+        $quoteId = $this->request->getParam('quoteId');
 
-        if (!$quote->getIsActive()) {
-            return false;
-        }
-
-        if ($quote->getReservedOrderId()) {
-            return false;
-        }
-
-        return true;
+        return is_string($quoteId) ? $this->reclaimQuoteResolver->resolve($quoteId) : null;
     }
 }

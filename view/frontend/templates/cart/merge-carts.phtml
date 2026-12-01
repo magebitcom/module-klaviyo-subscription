@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 use Hyva\Theme\Model\ViewModelRegistry;
 use Hyva\Theme\ViewModel\Modal;
+use Magebit\KlaviyoSubscription\Block\Cart\MergeCarts;
 use Magento\Framework\Escaper;
-use Magento\Framework\View\Element\Template;
 
 /**
- * @var Template $block
+ * @var MergeCarts $block
  * @var Escaper $escaper
  * @var ViewModelRegistry $viewModels
  * @var Modal $modalViewModel
@@ -46,12 +46,11 @@ $requestedQuoteId = $block->getRequestedQuoteId();
             init() {
                 var self = this;
                 document.addEventListener('DOMContentLoaded', function () {
-                    const urlParams = new URLSearchParams(window.location.search);
                     const requestedQuoteId = '<?= $escaper->escapeJs($requestedQuoteId ?? '') ?>';
                     const canMerge = <?= $canMergeRequestedQuote ? 'true' : 'false' ?>;
                     self.quoteId = canMerge ? requestedQuoteId : null;
 
-                    if (self.quoteId && canMerge && urlParams.get('mergeCarts') === '1') {
+                    if (self.quoteId) {
                         window.dispatchEvent(new CustomEvent('hyva-modal-show', {
                             detail: {
                                 dialog: '<?= $escaper->escapeJs($mergeReplaceModal->getDialogRefName()) ?>'
@@ -60,21 +59,26 @@ $requestedQuoteId = $block->getRequestedQuoteId();
                     }
                 });
             },
-            mergeAction() {
+            submit(replace) {
                 if (!this.quoteId) {
                     this.cancel();
 
                     return;
                 }
-                window.location.href = '/magebitReclaim/checkout/mergeCarts?quoteId=' + this.quoteId + '&replace=0';
+                hyva.postForm({
+                    action: '<?= $escaper->escapeJs($block->getMergeUrl()) ?>',
+                    data: {
+                        quoteId: this.quoteId,
+                        replace: replace ? 1 : 0
+                    },
+                    skipUenc: true
+                });
+            },
+            mergeAction() {
+                this.submit(false);
             },
             replaceAction() {
-                if (!this.quoteId) {
-                    this.cancel();
-
-                    return;
-                }
-                window.location.href = '/magebitReclaim/checkout/mergeCarts?quoteId=' + this.quoteId + '&replace=1';
+                this.submit(true);
             }
         }
     }

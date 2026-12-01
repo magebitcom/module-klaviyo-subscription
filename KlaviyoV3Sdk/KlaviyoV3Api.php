@@ -29,6 +29,15 @@ class KlaviyoV3Api extends Origin
     public const CONSENT_KEY = 'consent';
     public const MARKETING_KEY = 'marketing';
 
+    /**
+     * Klaviyo calls run inside storefront requests (registration, newsletter page, order placement),
+     * so they must fail fast instead of holding the page for upstream's 30 s timeout and 3 retries.
+     */
+    public const CONNECT_TIMEOUT = 3;
+    public const REQUEST_TIMEOUT = 5;
+    public const MAX_RETRIES = 1;
+    public const RETRY_DELAY_MICROSECONDS = 250000;
+
     public function __construct(
         $public_key,
         $private_key,
@@ -176,5 +185,57 @@ class KlaviyoV3Api extends Origin
             'response' => $response_body,
             'profile_id' => $id
         ];
+    }
+
+    /**
+     * Short connect and total timeouts instead of upstream's 30 s total and no connect timeout.
+     *
+     * @param string|null $method
+     * @return array
+     */
+    protected function getDefaultCurlOptions($method)
+    {
+        return [
+            CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
+            CURLOPT_TIMEOUT => self::REQUEST_TIMEOUT,
+        ] + parent::getDefaultCurlOptions($method);
+    }
+
+    /**
+     * Send a request, retrying at most once and only on a connection failure or a 5xx response.
+     *
+     * Upstream retries every non-2xx (4xx included) three times with a 1 s sleep and discards
+     * the retry's result; here a 4xx fails at once and the retry's result is what is returned.
+     *
+     * @param string $path
+     * @param string|null $method
+     * @param array|null $body
+     * @param int $attempt
+     * @return array|string|null
+     */
+    protected function requestV3($path, $method = null, $body = null, $attempt = 0)
+    {
+        $curl = curl_init();
+        curl_setopt_array(
+            $curl,
+            [CURLOPT_URL => self::KLAVIYO_HOST . $path] + $this->getHeaders() + $this->getDefaultCurlOptions($method)
+        );
+
+        if ($body !== null) {
+            curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($body));
+        }
+
+        $response = curl_exec($curl);
+        $statusCode = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        curl_close($curl);
+
+        $isRetryable = $response === false || $statusCode === 0 || $statusCode >= 500;
+        if ($isRetryable && $attempt < self::MAX_RETRIES) {
+            usleep(self::RETRY_DELAY_MICROSECONDS);
+
+            return $this->requestV3($path, $method, $body, $attempt + 1);
+        }
+
+        return $this->handleAPIResponse($response, $statusCode);
     }
 }
